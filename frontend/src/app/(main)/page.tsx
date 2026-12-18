@@ -130,6 +130,7 @@ export default function Home() {
           <div>
             <h2 className="caps">Projects</h2>
             <ul className="list">
+              <li><a href="/worldmodel"><strong>TreeCEM (World-Model Planning)</strong></a> — Sped up LeWorldModel robot planning on an NVIDIA L4 from 901 ms to 93 ms in strict FP32 (56 ms in BF16) using a shared prefix tree, custom CUDA kernels, and L2 weight pinning.</li>
               <li><strong>Paper Writer Agentic Application</strong> — Plans, composes, and refines papers according to user&apos;s requirements, utilizing 3+ LLM models and 7+ AI Agents.</li>
               <li><strong>Selenium Web Scraping</strong> — Retrieves 100+ statistics for 250+ companies to create comprehensive appraisals for companies.</li>
               <li><strong>Find You</strong> — Detects your face, stores it in a database, and finds pictures of you online using facial recognition technology.</li>
