@@ -25,9 +25,9 @@ export function KernelProfileInspector() {
     <div className="wm-widget">
       <div className="wm-widget-head">
         <div>
-          <p className="wm-widget-title">Where the GPU time went (Nsight traces)</p>
+          <p className="wm-widget-title">GPU time breakdown from Nsight traces</p>
           <p className="wm-widget-sub">
-            Switch versions to see how the bottleneck shifted from one attention kernel to thousands of small GEMMs.
+            Select a version to see how the bottleneck moved from attention to small matrix multiplies.
           </p>
         </div>
         <div className="wm-tabs" role="tablist" aria-label="Profiler snapshot">
@@ -108,7 +108,7 @@ export function KernelProfileInspector() {
         >
           {showRoofline
             ? "Hide Nsight Compute roofline counters"
-            : "Inspect Nsight Compute roofline counters (1 tree round)"}
+            : "Show Nsight Compute roofline counters (1 tree round)"}
         </button>
       </div>
 
@@ -141,7 +141,7 @@ export function KernelProfileInspector() {
             </tbody>
           </table>
           <p className="wm-note" style={{ padding: "0 12px 12px", margin: 0 }}>
-            L4 ceilings: 30.3 TFLOP/s FP32 and 300 GB/s DRAM bandwidth. Across 60 search rounds sampled every 10 us, median DRAM throughput was 46.1 GB/s (15.4% of peak).
+            L4 limits are 30.3 TFLOP/s in FP32 and 300 GB/s for DRAM. Across 60 search rounds sampled every 10 us, median DRAM throughput was 46.1 GB/s (15.4% of peak).
           </p>
         </div>
       )}
@@ -161,12 +161,12 @@ export function SearchTreeVisualizer() {
     <div className="wm-widget">
       <div className="wm-widget-head">
         <div>
-          <p className="wm-widget-title">Flat CEM vs. TreeCEM rollout geometry</p>
+          <p className="wm-widget-title">Flat CEM vs. TreeCEM node counts</p>
           <p className="wm-widget-sub">
-            Click any depth (0 to 4) to inspect node counts, context slots, and the kernel changes that target it.
+            Select a depth (0 to 4) to view node counts, context size, and the matching optimization.
           </p>
         </div>
-        <div className="wm-tabs" role="tablist" aria-label="Rollout structure">
+        <div className="wm-tabs" role="tablist" aria-label="Search layout">
           <button
             type="button"
             role="tab"
@@ -264,7 +264,7 @@ export function SearchTreeVisualizer() {
           {depthInfo.windowNote}
         </p>
         <p style={{ margin: 0, fontSize: "13.5px", color: "var(--wm-ink)" }}>
-          <strong>Targeted optimization:</strong> {depthInfo.keyOpt}
+          Optimization: {depthInfo.targetOpt}
         </p>
       </div>
     </div>
@@ -281,9 +281,9 @@ export function BenchmarkExplorer() {
     <div className="wm-widget">
       <div className="wm-widget-head">
         <div>
-          <p className="wm-widget-title">NVIDIA L4 benchmark explorer</p>
+          <p className="wm-widget-title">NVIDIA L4 benchmark results</p>
           <p className="wm-widget-sub">
-            Each view keeps its own measured baseline denominator separate so portable and kernel-tuned runs are never mixed.
+            Each tab uses its own measured baseline so portable and L4-tuned runs stay separate.
           </p>
         </div>
         <div className="wm-tabs" role="tablist" aria-label="Benchmark view">
@@ -294,7 +294,7 @@ export function BenchmarkExplorer() {
             className={`wm-tab ${view === "fp32" ? "active" : ""}`}
             onClick={() => setView("fp32")}
           >
-            Strict FP32 ladder (93 ms)
+            Strict FP32 steps (93 ms)
           </button>
           <button
             type="button"
@@ -312,7 +312,7 @@ export function BenchmarkExplorer() {
             className={`wm-tab ${view === "batch" ? "active" : ""}`}
             onClick={() => setView("batch")}
           >
-            Batch of 8 serving
+            Batch of 8
           </button>
         </div>
       </div>
@@ -344,7 +344,7 @@ export function BenchmarkExplorer() {
             })}
           </div>
           <p className="wm-note">
-            Top three and final rows come from the December 11 independent L4 run (scenes 12 and 20 pooled, 20 pairs). The four middle ablation rows come from the cumulative 24-request ablation on scenes 6 and 20 starting from a 153.2 ms tree reference.
+            The top three rows and final row come from the December 11 L4 run on scenes 12 and 20 (20 pairs). The four middle rows come from the 24-request ablation on scenes 6 and 20, which started from a 153.2 ms tree.
           </p>
         </>
       )}
@@ -362,7 +362,7 @@ export function BenchmarkExplorer() {
             }}
           >
             <span style={{ fontSize: "13.5px", color: "var(--wm-muted)" }}>
-              Single process, 30 shuffled sets per scene on one L4 (portable root planner, no custom L4 kernels).
+              One process timed 30 shuffled sets per scene on one L4 with the portable root planner.
             </span>
             <div className="wm-tabs" role="tablist" aria-label="Scene">
               {(["12", "6", "20"] as const).map((s) => (
@@ -411,7 +411,7 @@ export function BenchmarkExplorer() {
             })}
           </div>
           <p className="wm-note">
-            Speedups compare against compiled FP32 in the same process. On scene 12, BF16 replay reaches 15.58x over compiled FP32 (95% CI: 15.30x to 15.73x) and 2.66x over the public tree.
+            All speedups compare against compiled FP32 in the same process. On scene 12, BF16 replay reaches 15.58x (95% CI: 15.30x to 15.73x) over compiled FP32 and 2.66x over the public tree.
           </p>
         </>
       )}
@@ -428,11 +428,11 @@ export function BenchmarkExplorer() {
               <div className="wm-mini-stat-val">12.13x</div>
             </div>
             <div className="wm-mini-stat">
-              <div className="wm-mini-stat-label">Board power (mean)</div>
+              <div className="wm-mini-stat-label">Mean board power</div>
               <div className="wm-mini-stat-val">70 W vs. 71 W</div>
             </div>
             <div className="wm-mini-stat">
-              <div className="wm-mini-stat-label">Energy per plan</div>
+              <div className="wm-mini-stat-label">Energy per call</div>
               <div className="wm-mini-stat-val">62.9 J to 5.2 J</div>
             </div>
           </div>
@@ -449,13 +449,13 @@ export function BenchmarkExplorer() {
               </thead>
               <tbody>
                 <tr>
-                  <td>Batch wall time (scene 12, L4 B)</td>
+                  <td>Batch time (scene 12, L4 B)</td>
                   <td className="num">7,166.2 ms</td>
                   <td className="num">590.6 ms</td>
                   <td className="num">12.13x faster</td>
                 </tr>
                 <tr>
-                  <td>Confirmation run (scene 12, L4 C)</td>
+                  <td>Repeat run (scene 12, L4 C)</td>
                   <td className="num">7,288.4 ms</td>
                   <td className="num">610.0 ms</td>
                   <td className="num">11.95x faster</td>
@@ -488,7 +488,7 @@ export function BenchmarkExplorer() {
             </table>
           </div>
           <p className="wm-note">
-            A batch of 8 serves 8 independent robot requests (separate images, seeds, and CEM distributions). Single-request latency for one caller is the batch latency (590.6 ms), not batch latency divided by 8.
+            A batch of 8 serves 8 independent requests with separate images and seeds. One caller waits for the full batch time (590.6 ms), not one-eighth of it.
           </p>
         </>
       )}
@@ -527,10 +527,10 @@ export function StartupBreakEvenCalculator() {
       <div className="wm-widget-head">
         <div>
           <p className="wm-widget-title">
-            Warm-up break-even calculator (scene 12 timings)
+            Startup break-even calculator (scene 12)
           </p>
           <p className="wm-widget-sub">
-            Slide session length to see when lower per-call latency pays back compilation and CUDA Graph capture.
+            Move the slider to see when faster warm calls offset compilation and graph capture time.
           </p>
         </div>
         <div className="wm-tabs" role="tablist" aria-label="Cache mode">
@@ -605,7 +605,7 @@ export function StartupBreakEvenCalculator() {
       </div>
 
       <p className="wm-note">
-        From a cold container, BF16 replay beats the public FP32 tree after about 830 calls (77.3 s extra setup / 93.35 ms saved per call). FP32 replay beats the public tree after about 2,050 calls.
+        In a cold container, BF16 replay passes the public FP32 tree after about 830 calls (77.3 s extra setup for 93.35 ms saved per call). FP32 replay passes it after about 2,050 calls.
       </p>
     </div>
   );
@@ -623,9 +623,9 @@ export function RejectedIdeasLog() {
     <div className="wm-widget">
       <div className="wm-widget-head">
         <div>
-          <p className="wm-widget-title">What did not survive testing</p>
+          <p className="wm-widget-title">Changes that failed testing</p>
           <p className="wm-widget-sub">
-            Selected dead ends and rejected speedups from our 91 recorded experiments (I01-I60 and T01-T31).
+            Rejected changes from our 91 recorded experiments (I01 to I60 and T01 to T31).
           </p>
         </div>
         <div className="wm-tabs" role="tablist" aria-label="Failure category">

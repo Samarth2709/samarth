@@ -21,11 +21,11 @@ const TOC_ITEMS = [
   { id: "profile", label: "2. What Nsight showed" },
   { id: "tree", label: "3. Shared prefix tree" },
   { id: "kernels", label: "4. Narrow kernels and BF16" },
-  { id: "warmup", label: "5. The warm-up bill" },
+  { id: "warmup", label: "5. Startup time and break-even" },
   { id: "batching", label: "6. Serving 8 requests at 72 W" },
   { id: "failures", label: "7. Speedups we rejected" },
   { id: "hardware", label: "8. Other GPUs and FPGA study" },
-  { id: "reproduce", label: "9. Reproducing the runs" },
+  { id: "reproduce", label: "9. Choose a planner and verify" },
 ];
 
 export default function WorldModelArticlePage() {
@@ -69,10 +69,10 @@ export default function WorldModelArticlePage() {
             COMS E6998 High Performance Machine Learning · Columbia University · Team 25
           </p>
           <h1 className="wm-title">
-            Why Planning With a World Model Took 901 ms, and How We Got It Down to 56 ms
+            How we cut world-model planning from 901 ms to 56 ms on one L4
           </h1>
           <p className="wm-subtitle">
-            Notes from profiling LeWorldModel on an NVIDIA L4, turning 300 flat rollouts into a shared prefix tree, writing custom narrow FP32 CUDA kernels, and catching fast configs that quietly broke PushT control.
+            We profiled LeWorldModel on an NVIDIA L4 and replaced 300 flat rollouts with a search tree. We also wrote narrow CUDA kernels in FP32 and rejected fast configs that broke PushT control.
           </p>
 
           <div className="wm-meta-row">
@@ -134,7 +134,7 @@ export default function WorldModelArticlePage() {
             <div className="wm-stat-card">
               <div className="wm-stat-val">13.55 calls/s</div>
               <div className="wm-stat-label">
-                12.1x batch-8 throughput; energy drops from 62.9 J to 5.2 J/call
+                12.1x batch-8 throughput; energy drops from 62.9 J to 5.2 J
               </div>
             </div>
             <div className="wm-stat-card">
@@ -145,9 +145,9 @@ export default function WorldModelArticlePage() {
             </div>
           </div>
 
-          <h2 id="wait">1. The 0.9-second wait before every move</h2>
+          <h2 id="wait">1. The 0.9-second wait before each move</h2>
           <p>
-            A learned world model lets a robot test candidate action sequences inside a neural simulator before touching the physical world. In{" "}
+            A learned world model lets a robot test action plans inside a neural simulator before it moves. On the PushT task,{" "}
             <a
               href="https://github.com/lucas-maes/le-wm"
               target="_blank"
@@ -155,14 +155,13 @@ export default function WorldModelArticlePage() {
             >
               LeWorldModel
             </a>{" "}
-            (LeWM) on the PushT benchmark, the robot looks at two 224x224 RGB frames (its current view and a target pose where a gray T-shaped block matches a green outline), encodes both into 192-dimensional latent vectors, and runs Cross-Entropy Method (CEM) search to pick the next 25 low-level movement commands.
+            (LeWM) reads two 224x224 RGB images: the current view and the goal pose. It encodes both images into 192-dimensional latent vectors. Then it runs Cross-Entropy Method (CEM) search to select the next 25 movement commands.
           </p>
           <p>
-            The model itself is small: the released PushT checkpoint (
-            <code>quentinll/lewm-pusht</code>) is 72 MB, and its predictor is a six-layer transformer with a three-frame context window. Even so, one planning call took about 0.9 seconds on an NVIDIA L4 GPU with <code>torch.compile</code> enabled in FP32. Each round scores 300 candidate plans across 5 latent steps (grouping 5 two-dimensional commands per step), keeps the 30 best elites, updates a Gaussian over action sequences, and repeats for 30 rounds. That adds up to 45,000 candidate-step evaluations per move.
+            The checkpoint (<code>quentinll/lewm-pusht</code>) is small at 72 MB. Its predictor has six transformer layers and a three-frame context window. Even so, one planning call took about 0.9 seconds on an NVIDIA L4 with <code>torch.compile</code> in FP32. Each round evaluates 300 plans across 5 latent steps (5 two-dimensional commands per step), keeps the 30 best plans, and repeats for 30 rounds. That requires 45,000 candidate-step evaluations per planning call.
           </p>
           <p>
-            We kept the pretrained weights untouched and kept the full 30-round, 300-candidate budget. Every timing number below wraps the complete request from preprocessed CPU tensors through host-to-device staging, both image encodings, all 30 search rounds, and the transfer of the winning plan back to the CPU, bracketed by explicit CUDA synchronization.
+            We kept the pretrained weights unchanged and kept all 30 rounds and 300 candidates. Each timing run measures the full planning call from preprocessed CPU tensors to the returned plan on CPU. That boundary includes host-to-device transfer, both image encodings, all 30 search rounds, output transfer, and CUDA synchronization.
           </p>
 
           <figure className="wm-figure">
@@ -178,88 +177,87 @@ export default function WorldModelArticlePage() {
               />
             </div>
             <figcaption className="wm-figcaption">
-              Side-by-side PushT rollout using recorded NVIDIA L4 FP32 timings: compiled baseline at 901 ms per planning call (left) versus TreeCEM I45 at 93 ms per call (right). TreeCEM reaches the green target pose in 0.47 s while the baseline is still planning move 2 of 5.
+              PushT comparison with recorded FP32 timings on one L4: baseline at 901 ms per call (left) and TreeCEM I45 at 93 ms (right). TreeCEM reaches the green target in 0.47 s while the baseline still plans move 2 of 5.
             </figcaption>
           </figure>
 
           <h2 id="profile">2. What Nsight showed</h2>
           <p>
-            Before touching any code, we captured an Nsight Systems trace of two full compiled-FP32 requests on the L4. Search took 846.4 ms of an 861.0 ms request (98.3%). Encoding both 224x224 images took 14.1 ms (1.6%). Even deleting the vision encoder completely would still leave an 846 ms wait.
+            Before we changed any code, we traced two compiled FP32 planning calls with Nsight Systems on one L4. Search took 846.4 ms of an 861.0 ms call (98.3%). Image encoding took 14.1 ms (1.6%). Removing the vision encoder would still leave an 846 ms call.
           </p>
           <p>
-            Inside search, a single attention kernel (
-            <code>fmha_cutlassF_f32_aligned_64x64_rf_sm80</code>) accounted for 507.6 ms, or 60% of total GPU time across 924 launches per call. Every round was running full attention over the exact same early prefix tokens for all 300 trajectories. Once we removed that repetition with a prefix tree, the profile flipped completely: GPU time dropped from 846.4 ms to 132.7 ms, and the workload broke apart into 5,480 short kernels averaging 7.6 us each.
+            Inside search, one attention kernel (<code>fmha_cutlassF_f32_aligned_64x64_rf_sm80</code>) used 507.6 ms, or 60% of GPU time, across 924 launches. Every round calculated attention again on the same early prefix steps for all 300 plans. After we removed that repeated work with a search tree, GPU time fell from 846.4 ms to 132.7 ms. The remaining work split into 5,480 short kernels with an average time of 7.6 us.
           </p>
 
           <KernelProfileInspector />
 
           <p>
-            Nsight Compute on one round of the tree (548 kernels) explained why the GPU still felt slow. Against the L4 ceiling of 30.3 TFLOP/s FP32 and 300 GB/s DRAM bandwidth, the whole round averaged 3.60 TFLOP/s, 137 GB/s DRAM, 25% SM busy, and 27% occupancy. A separate 10-microsecond Nsight sampling trace across 60 search rounds measured a median DRAM bandwidth of 46.1 GB/s, or 15.4% of peak. Neither memory bandwidth nor FP32 compute was saturated. The GPU spent most of its time paying fixed launch, scheduling, and narrow-tile overhead thousands of times per call.
+            Nsight Compute on one tree round (548 kernels) showed why the GPU stayed underused. The L4 peaks at 30.3 TFLOP/s in FP32 and 300 GB/s for DRAM. Our round averaged 3.60 TFLOP/s, 137 GB/s DRAM, 25% SM busy, and 27% occupancy. A separate Nsight trace sampled every 10 us across 60 rounds measured a median DRAM bandwidth of 46.1 GB/s (15.4% of peak). Fixed launch overhead, scheduling overhead, and narrow matrix tiles limited speed.
           </p>
 
           <h2 id="tree">3. Turning 300 rollouts into a shared prefix tree</h2>
           <p>
-            We split the first big jump into two separate steps so we could tell how much came from better GPU execution and how much came from changing what the planner searches.
+            We split the first optimization into two parts. That separation showed how much gain came from GPU execution and how much came from the new search layout.
           </p>
           <p>
-            First, we kept the exact flat 300-path CEM proposals, cached the growing KV prefix across early rollout steps, skipped unused intermediate outputs, and captured all 30 rounds inside a single CUDA Graph. On the December 11 L4 benchmark (scenes 12 and 20 pooled), median latency fell from 901.1 ms to 354.1 ms (2.54x). Because the search math stayed identical, closed-loop PushT outcomes matched the original eager planner on every single trial: 198 successes and 90 failures out of 288, with 0 gained and 0 lost.
+            First, we kept the exact 300 flat CEM plans. We cached the growing KV prefix across early steps, skipped unused outputs, and captured all 30 rounds in one CUDA Graph. On the December 11 L4 run (scenes 12 and 20 pooled), median latency fell from 901.1 ms to 354.1 ms (2.54x). Because the search did not change, PushT results matched the eager baseline on all 288 trials: 198 solved, 0 gained, and 0 lost.
           </p>
           <p>
-            Second, we changed the proposal layout into a shared-prefix tree (TreeCEM). Instead of sampling 300 independent sequences from step 0, candidates share early actions and branch across five depths: 30, 30, 60, 60, and 300 unique nodes. One round now evaluates 480 nodes instead of 1,500 (68% fewer evaluations) while still ranking 300 complete five-step plans at the leaves. That dropped latency from 354.1 ms to 154.8 ms (5.82x over the compiled baseline).
+            Second, we changed the 300 plans into a shared-prefix search tree (TreeCEM). Plans share early actions and branch across five depths: 30, 30, 60, 60, and 300 unique nodes. Each round evaluates 480 nodes instead of 1,500 (68% less work) while it still ranks 300 full plans at the leaves. Median latency dropped from 354.1 ms to 154.8 ms (5.82x over the compiled baseline).
           </p>
 
           <SearchTreeVisualizer />
 
           <p>
-            Once the three-frame context window fills up at depth 2 and slides at depths 3 and 4, earlier cached keys and values change position and can no longer be reused verbatim. Even there, the tree structure helps: at depth 4, two of the three window slots come from the 60 parent nodes (120 rows) and only one slot comes from the 300 child leaves.
+            The three-frame context window fills at depth 2 and shifts at depths 3 and 4. When the window shifts, token positions change, so cached keys and values no longer apply directly. The tree still reduces work at depth 4 because 60 parents supply 120 window rows while 300 leaves supply the third slot.
           </p>
 
-          <h2 id="kernels">4. Squeezing another 1.60x out of strict FP32, and 2.66x with BF16</h2>
+          <h2 id="kernels">4. Narrow kernels in FP32 and mixed BF16</h2>
           <p>
-            After the prefix tree reached ~153 ms, we ran 60 numbered single-call experiments (<code>I01</code> through <code>I60</code>) on L4 GPUs in strict FP32 (TF32 disabled), checking every accepted step against an independent tree reference with a <code>1e-5</code> action tolerance.
+            From the 153 ms search tree, we ran 60 single-call experiments (<code>I01</code> to <code>I60</code>) on L4 GPUs in strict FP32 with TF32 off. Every kept step passed a <code>1e-5</code> action tolerance against an independent tree check.
           </p>
           <p>
-            Three portable graph changes came first, and all three live in both the compact root planner and the full <code>lewm/</code> stack. First, hoisting action conditioning (<code>I01</code>, 153.2 to 135.7 ms) projects the 480 unique action blocks once per round instead of repeating them across 720 input rows, then gathers them into the six transformer layers for a 1.13x step gain. Next, batching observation and goal frames into one CUDA-graphed encoder call (<code>I02</code>, 135.7 to 127.6 ms) reclaimed another 6% once search got short enough for the 14 ms vision encoder to matter, with identical outputs across 576 calls. Finally, at depth 4, packing the 120 parent rows and 300 child rows into one 420-row matrix multiply and residual stream (<code>I04</code>, <code>I28</code>, <code>I32</code>, 127.6 to 118.0 ms) gave the GPU wider tiles and eliminated dozens of small normalization and add kernels.
+            Three portable graph changes came first, and both planners in the repo include them. Step <code>I01</code> (153.2 to 135.7 ms) projects 480 unique action blocks once per round instead of 720 repeated rows, giving 1.13x. Step <code>I02</code> (135.7 to 127.6 ms) runs both images through one CUDA-graphed encoder for another 6%, matching outputs across 576 calls. At depth 4, steps <code>I04</code>, <code>I28</code>, and <code>I32</code> (127.6 to 118.0 ms) combine 120 parent rows and 300 child rows into one 420-row path.
           </p>
           <p>
-            In the full <code>lewm/</code> planner, we pushed strict FP32 further with L4-specific kernel work. Standard cuBLASLt kernels pay a ~7 us floor on 30-row and 60-row matrices at depths 0 through 2. We wrote custom strict-FP32 narrow linear CUDA kernels (<code>narrow_linear_kernel</code> and a 3-to-4-stage <code>cp.async</code> pipelined <code>narrow_linear_async_kernel</code>) with fused exact GELU, added a Triton short-attention kernel (<code>I16</code>) that reads split K/V caches without copying them into contiguous buffers, and skipped depth-0 Q projection and attention completely (<code>I20</code>) since single-key attention always returns V. That block of work cut latency from 118.0 ms to 97.8 ms, dropping total GPU launches per request from 16,899 in the former tree trace to 7,569, and cutting memory copies and fills from 554 to 40.
+            In the full <code>lewm/</code> planner, we added kernel work for the L4 in strict FP32. Library kernels in cuBLASLt paid a minimum time near 7 us on narrow 30-row and 60-row matrices at depths 0 to 2. We wrote custom CUDA kernels (<code>narrow_linear_kernel</code> and <code>narrow_linear_async_kernel</code> with 3 to 4 <code>cp.async</code> stages) with fused exact GELU. A Triton attention kernel (<code>I16</code>) reads split K and V caches without copies. At depth 0, step <code>I20</code> skips Q projection and attention because one-key attention outputs V directly. Latency dropped from 118.0 ms to 97.8 ms, kernel launches fell from 16,899 to 7,569, and copies fell from 554 to 40.
           </p>
           <p>
-            One stubborn stall remained at the start of every round: depth 4 swept the L2 cache, so depth 0 lost about 116 us per round to cold L2 misses. Pinning 27 MiB of the first-used depth-0 weights in a persisting L2 window (<code>I45</code>) trimmed another 5%, landing at <strong>93.1 ms</strong> in the independent L4 benchmark (9.7x over 901.1 ms). Pinning 30 or 33 MiB gave zero extra gain.
+            One cache stall stayed at the start of every round. Depth 4 evicted the L2 cache, so depth 0 lost about 116 us per round to cold L2 misses. Step <code>I45</code> pinned 27 MiB of the first depth-0 weights in a persisting L2 window and trimmed another 5%. Latency reached <strong>93.1 ms</strong> in the independent L4 benchmark (9.7x over 901.1 ms). Pinning 30 or 33 MiB gave no further gain.
           </p>
           <p>
-            Finally, we tested how much faster the portable planner runs if we relax strict FP32. In mixed BF16, we moved the transformer matrix multiplies to BF16 while keeping the action encoder, prediction head, latent distance costs, and CEM updates in FP32. In a single-process December 16 comparison on one L4 (30 shuffled sets on scenes 12, 6, and 20), scene 12 median latency fell from 877.76 ms (compiled FP32) to 149.69 ms (public tree), 115.32 ms (FP32 replay), and <strong>56.34 ms</strong> (BF16 replay, 15.58x faster than compiled FP32 and 2.66x faster than the public tree).
+            We also tested mixed BF16 in the portable root planner. We moved transformer matrix multiplies to BF16 and kept the action encoder, prediction head, costs, and CEM updates in FP32. On December 16, we timed all root planners in one process on one L4 (30 shuffled sets on scenes 12, 6, and 20). On scene 12, median latency fell from 877.76 ms (compiled FP32) to 149.69 ms (public tree) and 115.32 ms (FP32 replay). Mixed BF16 reached <strong>56.34 ms</strong>, which is 15.58x faster than compiled FP32 and 2.66x faster than the public tree.
           </p>
 
           <BenchmarkExplorer />
 
-          <h2 id="warmup">5. The warm-up bill</h2>
+          <h2 id="warmup">5. Startup time and break-even counts</h2>
           <p>
-            Fast steady-state numbers hide a real startup cost. Capturing CUDA Graphs and compiling kernels in a cold container took 88.0 s for compiled FP32, 135.8 s for the public tree, 206.3 s for FP32 replay, and 213.2 s for BF16 replay. By contrast, eager FP32 returned its first plan in 1.35 s.
+            Warm latency does not show the cost of the first call. In a cold container, setup took 88.0 s for compiled FP32 and 135.8 s for the public tree. Replay took 206.3 s in FP32 and 213.2 s in BF16. Eager FP32 returned its first plan in 1.35 s.
           </p>
           <p>
-            A resident robot controller pays that cost once at boot and runs thousands of planning calls afterward. A short offline evaluation script that plans 40 times and exits will lose time if it compiles from scratch. With a warm compiler cache on the same machine, FP32 startup dropped to 33.0 s for the public tree and 74.9 s for FP32 replay, though we did not run a controlled cache-isolation sweep across every planner.
+            A long-running robot service pays that setup cost once and runs thousands of calls after startup. A short script that runs 40 calls and exits will be slower if it compiles from a cold cache. With a warm compiler cache on the same machine, FP32 startup fell to 33.0 s for the public tree and 74.9 s for FP32 replay. We did not run a controlled cache test across all planners.
           </p>
 
           <StartupBreakEvenCalculator />
 
-          <h2 id="batching">6. Serving 8 requests at the 72 W wall</h2>
+          <h2 id="batching">6. Serving 8 requests at the 72 W power limit</h2>
           <p>
-            A single planning call still leaves much of an L4 idle. We built a batched planner (<code>T01</code> through <code>T31</code>) that serves 8 independent requests together, each with its own images, random seed, and CEM distribution.
+            One planning call leaves much of an L4 idle. We built a batched planner (<code>T01</code> to <code>T31</code>) that serves 8 independent requests at the same time. Each request has its own images, seed, and CEM distribution.
           </p>
           <p>
-            At batch size 8 on scene 12, batch latency dropped from 7,166.2 ms (compiled batch) to 590.6 ms on L4 B (12.13x) and from 7,288.4 ms to 610.0 ms on L4 C (11.95x). Sustained throughput rose from 1.11 to 13.60 calls/s. Because board power stayed pinned near the L4 cap in both runs (70 W vs. 71 W mean), doing 12x more plans per second cut energy per plan from <strong>62.9 J to 5.2 J</strong>, while peak allocated GPU memory dropped from 531 MiB to 505 MiB.
+            At batch size 8 on scene 12, batch time fell from 7,166.2 ms to 590.6 ms on L4 B (12.13x). On L4 C, it fell from 7,288.4 ms to 610.0 ms (11.95x). Sustained throughput increased from 1.11 to 13.60 calls/s. Mean board power stayed near the L4 cap in both runs (70 W vs. 71 W). Because the GPU finished 12x more plans per second at the same power, energy per plan dropped from <strong>62.9 J to 5.2 J</strong>. Peak allocated GPU memory dropped from 531 MiB to 505 MiB.
           </p>
           <p>
-            Two rules that helped single-call latency actively hurt batches. First, running all 8 requests simultaneously at depth 4 spilled activations out of L2; splitting only depth 4 into groups of 2 requests (<code>T29</code>) while leaving depths 0 through 3 ungrouped (<code>T27</code>) kept data in L2 without starving the SMs. Second, our 27 MiB L2 weight pin slowed batch 16 by 4% (<code>T23</code>), so the serving config switches L2 pinning on only for batch size 1 (<code>T24</code>).
+            Two single-call choices slowed batches down. Running all 8 requests together at depth 4 spilled activations out of L2 cache. Splitting only depth 4 into groups of 2 requests (<code>T29</code>) while keeping depths 0 to 3 ungrouped (<code>T27</code>) gave the best throughput. The 27 MiB L2 pin also slowed batch 16 by 4% (<code>T23</code>). The serving planner turns L2 pinning on only for batch size 1 (<code>T24</code>).
           </p>
 
-          <h2 id="failures">7. Speedups we rejected, and why one tie-swap flips a plan</h2>
+          <h2 id="failures">7. Speedups we rejected and why one tie-swap changes a plan</h2>
           <p>
-            Speed only counts if the robot still pushes the T-block onto the target. Before running any comparisons, we fixed an evaluation cohort of 96 distinct PushT starts across 3 solver seeds (288 trials total). An episode succeeds if the agent/block Euclidean position error falls below 20 and the wrapped angle error falls below pi/9 after any command. Recorded expert actions solve 96/96; zero actions solve 0/96.
+            Speed only helps if the robot still solves PushT. Before testing, we fixed 96 distinct PushT starts across 3 solver seeds for 288 total trials. An episode succeeds when the position error of the agent and block drops below 20 and the angle error drops below pi/9 after any command. Recorded expert actions solve 96 of 96 episodes, and zero actions solve 0 of 96.
           </p>
           <p>
-            To avoid treating three seeds on the same start state as independent, we paired outcomes by episode and bootstrapped all 96 start states with their three seeds grouped together (10,000 resamples). Any change had to keep the 95% confidence interval lower bound above -7.5 percentage points relative to eager FP32 (198/288).
+            The three seeds on one start state are not independent. We paired outcomes by episode and resampled all 96 start states with their three seeds kept together (10,000 bootstrap samples). Every kept change had to hold the 95% confidence interval lower bound above -7.5 percentage points against eager FP32 (198/288).
           </p>
 
           <div className="wm-table-wrap">
@@ -297,20 +295,23 @@ export default function WorldModelArticlePage() {
 
           <div className="wm-callout warn">
             <p>
-              <strong>Why a 1e-7 rounding difference can blow up to a 0.62 action error.</strong>{" "}
-              During CPU testing, a four-root batch produced an action discrepancy of 0.62064 against the matching single-root plan. On a fresh two-thread run, the exact same implementations agreed to 1.19e-7, and feeding identical cost vectors reproduced every candidate across all 30 rounds. We then deliberately swapped the costs of two near-tied trajectories sitting right across the 30th-vs-31st elite cutoff in round 6 and let the remaining 24 rounds run normally. That single swap reproduced the 0.62064 discrepancy at the exact same action coordinate. Once one borderline trajectory crosses the elite threshold, the Gaussian mean shifts and the next 24 rounds explore a different basin. That is why we enforce both per-root numerical tolerances and closed-loop PushT task checks.
+              <strong>How a 1e-7 rounding difference causes a 0.62 action error.</strong>{" "}
+              In CPU testing, a four-root batch differed by 0.62064 from the matching single-root plan. On a fresh two-thread run, both versions agreed to 1.19e-7, and identical cost vectors reproduced every candidate across all 30 rounds.
+            </p>
+            <p>
+              We swapped the costs of two near-tied plans across the 30th-vs-31st elite cutoff in round 6. Running the remaining 24 rounds normally reproduced the 0.62064 difference at the exact same action coordinate. Once one borderline plan enters the elite set, the Gaussian mean shifts and later rounds search a different region. We therefore require both numerical tolerances and closed-loop PushT checks.
             </p>
           </div>
 
           <p>
-            Most of the 91 experiments in our optimization log were rejected. Some were simply slower than cuBLAS; others were faster on the clock but failed the quality gate or drifted numerically on a second GPU.
+            We rejected most of the 91 steps in our optimization log. Some changes ran slower than cuBLAS. Others ran faster in timing tests but failed the task-success gate or drifted on a second L4.
           </p>
 
           <RejectedIdeasLog />
 
-          <h2 id="hardware">8. Beyond one L4: other GPUs and the FPGA side study</h2>
+          <h2 id="hardware">8. Other GPUs and the FPGA study</h2>
           <p>
-            The custom CUDA kernels and L2 pin size are tuned for the NVIDIA L4, but the prefix tree and graph replay carry over to other GPUs. Single-scene portability checks (kept separate from our L4 headline numbers) showed consistent wins across three different architectures:
+            Our custom CUDA kernels and 27 MiB L2 pin target the NVIDIA L4. The search tree and graph replay also speed up other GPUs. Single-scene checks (kept separate from our L4 headline numbers) showed gains on three other devices:
           </p>
 
           <div className="wm-table-wrap">
@@ -344,50 +345,50 @@ export default function WorldModelArticlePage() {
             </table>
           </div>
 
-          <h3>What happened to our original FPGA idea</h3>
+          <h3>Results of our FPGA predictor study</h3>
           <p>
-            Our October project proposal asked whether moving the small autoregressive predictor onto an FPGA while keeping image encoding on a GPU could beat pure GPU execution. We built and verified the RTL predictor in Verilator (15 bit- and cycle-accurate tests passed, 18 of 18 injected arithmetic mutations caught, max difference from PyTorch 3.50e-5) and synthesized it with Yosys targeting an AMD VU47P.
+            Our October proposal asked whether an FPGA predictor paired with a GPU image encoder could beat a GPU-only planner. We built the RTL predictor and verified it in Verilator. It passed 15 bit- and cycle-accurate tests, caught 18 of 18 injected arithmetic faults, and matched PyTorch within 3.50e-5. We then synthesized the design with Yosys for an AMD VU47P.
           </p>
           <p>
-            Separating the multiply-accumulate array from a narrower time-multiplexed elementwise unit cut per-candidate resources at 16 lanes from 16,204 LUTs and 53 DSPs down to 3,990 LUTs and 24 DSPs (8-bit weights, 16-bit activations, 1.088% relative L2 error across 12 held-out scenes). Packing two 9-bit activations per DSP cut DSPs further to 16 (4,489 LUTs), but raised relative error to 3.992%.
+            Moving elementwise math into a separate time-multiplexed unit cut resources at 16 lanes from 16,204 LUTs and 53 DSPs to 3,990 LUTs and 24 DSPs. That 8-bit weight, 16-bit activation design had 1.088% relative L2 error on 12 held-out scenes. Packing two 9-bit activations per DSP cut DSPs to 16 (4,489 LUTs), but relative error rose to 3.992%.
           </p>
           <p>
-            At an assumed 250 MHz clock, a 64-lane dual-MAC engine projects 394 ms for search alone, before PCIe transfer or physical place-and-route. That number is a synthesis projection; we did not time the design on a physical board. Once the L4 GPU reached 93 ms in FP32 and 56 ms in BF16, the GPU came out ahead on this workload.
+            At an assumed 250 MHz clock, a 64-lane dual-MAC engine projects 394 ms for search before PCIe transfer or place-and-route. That figure is a synthesis projection; we did not time the design on hardware. At 93 ms in FP32 and 56 ms in BF16, the L4 GPU was faster on this workload.
           </p>
 
-          <h2 id="reproduce">9. Choosing a planner and reproducing the numbers</h2>
+          <h2 id="reproduce">9. Choose a planner and verify the numbers</h2>
           <div className="wm-two-col">
             <div className="wm-card">
-              <h3>If you need strict FP32</h3>
+              <h3>Strict FP32</h3>
               <p style={{ fontSize: "14.5px", marginBottom: 0 }}>
-                Use the portable FP32 replay planner (115.3 ms, 7.61x) for portability, or the L4-tuned <code>I45</code> stack (93.1 ms, 9.7x) for maximum single-call speed. Both match the public tree on all 196/288 PushT successes. For multi-robot servers, <code>T29</code> at batch 8 delivers 13.55 calls/s at 5.2 J per plan.
+                Use FP32 replay (115.3 ms, 7.61x) for portability, or the L4-tuned <code>I45</code> planner (93.1 ms, 9.7x) for minimum single-call latency. Both match the public tree on all 196/288 PushT successes. For multi-robot serving, use <code>T29</code> at batch 8 (13.55 calls/s at 5.2 J per call).
               </p>
             </div>
             <div className="wm-card">
-              <h3>If your service allows mixed BF16</h3>
+              <h3>Mixed BF16</h3>
               <p style={{ fontSize: "14.5px", marginBottom: 0 }}>
-                Use BF16 replay (56.3 ms, 15.58x, 200/288 PushT successes) whenever the process stays resident past ~830 calls. Check individual episodes if specific starts matter: BF16 gained 15 episodes and lost 11 relative to the FP32 tree.
+                Use BF16 replay (56.3 ms, 15.58x, 200/288 PushT successes) when the process stays resident past 830 calls. Inspect specific starts if single episodes matter: BF16 gained 15 episodes and lost 11 against the FP32 tree.
               </p>
             </div>
           </div>
 
           <p>
-            Every table and chart on this page comes from archived raw measurements in{" "}
+            Every table and chart on this page comes from archived raw files in{" "}
             <a href={REPO_URL} target="_blank" rel="noopener noreferrer">
               github.com/Samarth2709/treecem
             </a>{" "}
-            (MIT license). You can verify the saved statistics on any CPU with NumPy, or re-run the December 16 matched benchmark on an NVIDIA GPU:
+            under the MIT license. Check the saved statistics on any CPU with NumPy, or run the December 16 benchmark on an NVIDIA GPU:
           </p>
 
           <pre>
             <code>{`git clone https://github.com/Samarth2709/treecem.git
 cd treecem
 
-# Check all reported numbers without a GPU
+# Verify all saved numbers on CPU
 python scripts/verify_report.py
 python scripts/verify_tuning_results.py
 
-# Re-run the matched single-process L4 comparison (requires CUDA 12.8 + PyTorch 2.8)
+# Run the matched L4 comparison (CUDA 12.8 + PyTorch 2.8)
 python experiments.py benchmark --device cuda --scenes 12 6 20 --seed 47 \\
   --warmups 3 --repeats 30 \\
   --configs baseline baseline_compiled optimized_tree_cuda \\
@@ -398,14 +399,14 @@ python experiments.py benchmark --device cuda --scenes 12 6 20 --seed 47 \\
           <footer className="wm-footer">
             <p>
               <strong>Team 25 (COMS E6998, Fall 2026, Columbia University):</strong>{" "}
-              Sayem Kamal (prefix-tree search, profiling, final repo assembly), Samarth Kumbla (L4 baseline and benchmarking, FP32 kernel tuning, batched serving), Jivin Yalamanchili (BF16 planner, Intel Arc port, independent verification and tests), and Samay Lakhani (precision and round sweeps, cross-hardware checks, initial dashboard).
+              Sayem Kamal (search tree, profiling, final repo assembly), Samarth Kumbla (L4 baseline and benchmarking, FP32 kernel tuning, batched serving), Jivin Yalamanchili (BF16 planner, Intel Arc port, verification and tests), and Samay Lakhani (precision and round sweeps, other GPUs, initial dashboard).
             </p>
             <p>
-              Code released under the MIT License at{" "}
+              MIT License:{" "}
               <a href={REPO_URL} target="_blank" rel="noopener noreferrer">
                 github.com/Samarth2709/treecem
               </a>
-              . Back to <Link href="/">samarthkumbla.com</Link>.
+              . Return to <Link href="/">samarthkumbla.com</Link>.
             </p>
           </footer>
         </article>

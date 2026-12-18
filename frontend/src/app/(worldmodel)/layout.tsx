@@ -24,14 +24,14 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "TreeCEM: Cutting World-Model Planning From 901 ms to 56 ms on One L4",
+  title: "TreeCEM: Faster world-model planning on one NVIDIA L4",
   description:
-    "How we profiled LeWorldModel on an NVIDIA L4, turned 300 flat CEM rollouts into a shared prefix tree, wrote narrow FP32 CUDA kernels, and caught speedups that silently broke robot control.",
+    "How Team 25 reduced LeWorldModel planning time from 901 ms to 93 ms in FP32 and 56 ms in BF16 on one NVIDIA L4.",
   robots: { index: true, follow: true },
   openGraph: {
-    title: "TreeCEM: Cutting World-Model Planning From 901 ms to 56 ms on One L4",
+    title: "TreeCEM: Faster world-model planning on one NVIDIA L4",
     description:
-      "Profiling, prefix-tree search, narrow CUDA kernels, L2 weight pinning, and mixed-precision trade-offs for LeWorldModel on PushT.",
+      "Profiling, prefix-tree search, narrow CUDA kernels, L2 cache pinning, and precision checks for LeWorldModel on PushT.",
     type: "article",
     url: "https://samarthkumbla.com/worldmodel",
   },

@@ -27,7 +27,7 @@ export const PROFILE_SNAPSHOTS: ProfileSnapshot[] = [
     avgUs: 67.3,
     idlePct: 0.4,
     summary:
-      "One Flash-style attention kernel burns 60% of GPU time because every CEM round recomputes attention over the same early steps for all 300 paths.",
+      "One attention kernel uses 60% of GPU time. Each CEM round calculates attention again on the same early steps for all 300 plans.",
     topKernels: [
       {
         name: "fmha_cutlassF_f32_aligned_64x64_rf_sm80",
@@ -68,13 +68,13 @@ export const PROFILE_SNAPSHOTS: ProfileSnapshot[] = [
   },
   {
     id: "tree",
-    label: "Prefix tree (FP32)",
+    label: "Search tree (FP32)",
     gpuMs: 132.7,
     kernels: 5480,
     avgUs: 7.6,
     idlePct: 2.3,
     summary:
-      "Once the prefix tree eliminates repeated early steps, total GPU time drops 6.4x, but the remaining work fractures into 5,480 short kernels averaging 7.6 us each.",
+      "The search tree removes repeated early steps and cuts GPU time by 6.4x. The remaining work runs as 5,480 short kernels that average 7.6 us.",
     topKernels: [
       {
         name: "Matrix multiplies (282 kernels / round, NCU)",
@@ -98,7 +98,7 @@ export const PROFILE_SNAPSHOTS: ProfileSnapshot[] = [
         sharePct: 13,
       },
       {
-        name: "Host & memory copy overhead inside trace",
+        name: "Memory copies and fills inside trace",
         runs: 554,
         avgUs: 6.0,
         totalMs: 3.3,
@@ -114,7 +114,7 @@ export const PROFILE_SNAPSHOTS: ProfileSnapshot[] = [
     avgUs: 10.9,
     idlePct: 1.3,
     summary:
-      "Fused attention, merged depth-4 projections, and our custom narrow FP32 kernels cut launch count by 32% vs. the first tree and bring matrix multiplies to 87% of summed kernel time.",
+      "Fused attention, merged projections, and custom narrow kernels cut kernel count by 32% from the first tree. Matrix multiplies use 87% of summed kernel time.",
     topKernels: [
       {
         name: "ampere_sgemm_128x64_tn",
@@ -202,7 +202,7 @@ export interface TreeDepthInfo {
   treeNodes: number;
   contextLen: string;
   windowNote: string;
-  keyOpt: string;
+  targetOpt: string;
 }
 
 export const TREE_DEPTHS: TreeDepthInfo[] = [
@@ -210,41 +210,41 @@ export const TREE_DEPTHS: TreeDepthInfo[] = [
     depth: 0,
     flatNodes: 300,
     treeNodes: 30,
-    contextLen: "1 token (initial observation)",
+    contextLen: "1 token (initial image)",
     windowNote:
-      "Every branch starts from the same encoded observation. With only one key in context, self-attention always returns V directly.",
-    keyOpt:
-      "I20 skips the Q projection and attention math completely (bit-identical). I45 pins 27 MiB of depth-0 weights in L2 so each new round stops hitting a cold cache.",
+      "Every branch starts from the same encoded image. With one key in the context, self-attention always outputs V directly.",
+    targetOpt:
+      "I20 skips the Q projection and attention math with bit-identical output. I45 pins 27 MiB of depth-0 weights in L2 cache.",
   },
   {
     depth: 1,
     flatNodes: 300,
     treeNodes: 30,
-    contextLen: "2 tokens (growing KV cache)",
+    contextLen: "2 tokens (cached K and V)",
     windowNote:
-      "Each of the 30 root branches extends one step forward. Keys and values from depth 0 stay valid without recomputation.",
-    keyOpt:
-      "I27 and I35 run custom 30-row FP32 kernels with fused exact GELU and 3-to-4-stage cp.async pipelining instead of paying cuBLAS's ~7 us launch floor.",
+      "Each of the 30 branches advances by one step. The planner reuses keys and values from depth 0.",
+    targetOpt:
+      "I27 and I35 run custom 30-row kernels in FP32 with fused exact GELU and cp.async stages. They avoid the 7 us minimum time of cuBLAS.",
   },
   {
     depth: 2,
     flatNodes: 300,
     treeNodes: 60,
-    contextLen: "3 tokens (full 3-frame window)",
+    contextLen: "3 tokens (full window)",
     windowNote:
-      "Each branch splits into 2 children (60 nodes). The 3-frame context fills up, and K/V slots are read in place.",
-    keyOpt:
-      "I16 and I25 read split K/V pieces directly inside a Triton short-attention kernel, avoiding K/V concatenation copies.",
+      "Each branch splits into 2 children for 60 total nodes. The three-frame window fills up, and the planner reads K and V in place.",
+    targetOpt:
+      "I16 and I25 read split K and V tensors in a Triton attention kernel. This removes copy kernels before attention.",
   },
   {
     depth: 3,
     flatNodes: 300,
     treeNodes: 60,
-    contextLen: "3 tokens (sliding window shifts)",
+    contextLen: "3 tokens (window shifts)",
     windowNote:
-      "Once the 3-frame window slides, token positions shift so earlier cached K/V can no longer be reused as-is. Parent and child slots now share shifted rows.",
-    keyOpt:
-      "I30 adds custom FP32 kernels up to 192 rows for the 180-row depth-3 window projections; T27 stops grouping depth 3 in batched mode to recover SM utilization.",
+      "The three-frame window shifts forward by one slot. Token positions change, so cached K and V no longer apply directly.",
+    targetOpt:
+      "I30 adds custom kernels in FP32 up to 192 rows for the 180-row projections. T27 keeps depth 3 ungrouped in batched mode.",
   },
   {
     depth: 4,
@@ -252,9 +252,9 @@ export const TREE_DEPTHS: TreeDepthInfo[] = [
     treeNodes: 300,
     contextLen: "3 tokens (2 parent slots + 1 child slot)",
     windowNote:
-      "Each of the 60 depth-3 nodes fans out into 5 leaves, scoring 300 complete trajectories. Two window slots come from the 60 parents (120 rows) and one from the 300 leaves.",
-    keyOpt:
-      "I04 and I32 merge the 120 parent rows and 300 child rows into one 420-row GEMM and residual stream. In batched serving, T29 splits depth 4 into groups of 2 requests so activations fit in L2.",
+      "Each of the 60 nodes at depth 3 splits into 5 leaves to score 300 plans. The 60 parents supply 120 window rows and the leaves supply 300 rows.",
+    targetOpt:
+      "I04 and I32 combine the 120 parent rows and 300 child rows into one 420-row matrix multiply. T29 splits depth 4 into groups of 2 requests for L2 fit.",
   },
 ];
 
@@ -285,7 +285,7 @@ export const STRICT_FP32_LADDER: LadderStep[] = [
     p95Ms: 362.5,
     speedupVsBaseline: 2.54,
     tone: "slate",
-    note: "2.54x, identical 198/288 outcomes",
+    note: "2.54x, identical 198/288 results",
   },
   {
     label: "Shared-prefix tree",
@@ -297,13 +297,13 @@ export const STRICT_FP32_LADDER: LadderStep[] = [
     note: "480 nodes/round vs. 1,500",
   },
   {
-    label: "+ Hoisted action conditioning (I01)",
+    label: "+ Shared action conditioning (I01)",
     stage: "Ablation",
     ms: 135.7,
     p95Ms: 137.4,
     speedupVsBaseline: 6.64,
     tone: "blue",
-    note: "1.13x over tree (from 153.2 ms ref)",
+    note: "1.13x over 153.2 ms tree",
   },
   {
     label: "+ Graphed image encoder (I02)",
@@ -324,13 +324,13 @@ export const STRICT_FP32_LADDER: LadderStep[] = [
     note: "1.08x step gain",
   },
   {
-    label: "+ Custom narrow kernels & Triton attn",
+    label: "+ Custom kernels & Triton attention",
     stage: "Ablation",
     ms: 97.8,
     p95Ms: 100.2,
     speedupVsBaseline: 9.21,
     tone: "blue",
-    note: "1.21x step gain (I08-I42)",
+    note: "1.21x step gain (I08 to I42)",
   },
   {
     label: "+ 27 MiB L2 weight pin (I45 final)",
@@ -339,7 +339,7 @@ export const STRICT_FP32_LADDER: LadderStep[] = [
     p95Ms: 100.0,
     speedupVsBaseline: 9.68,
     tone: "blue",
-    note: "9.7x headline (9.34x to 9.78x CI)",
+    note: "9.7x (95% CI: 9.34x to 9.78x)",
   },
 ];
 
@@ -600,84 +600,84 @@ export interface RejectedIdea {
 export const REJECTED_IDEAS: RejectedIdea[] = [
   {
     id: "20-round BF16",
-    title: "Cutting CEM from 30 rounds to 20 in BF16",
+    title: "Reduce CEM from 30 rounds to 20 in BF16",
     category: "quality",
     categoryLabel: "Quality gate",
     measured: "48.9 ms (198/288 on L4 A, 193/288 on L4 E)",
     whyFailed:
-      "Passed the -7.5 pp gate on the first L4, then dropped to 193/288 and failed on a second L4 with identical checkpoints and seeds. Seven episode outcomes flipped between the two cards. Testing only one machine would have shipped a broken planner.",
+      "This config passed on L4 A, then fell to 193/288 and failed on L4 E with the same weights and seeds. Seven episodes changed outcome between the two cards.",
   },
   {
     id: "I11",
     title: "Narrower tree shape (late3: 30/30/30/60/300)",
     category: "quality",
     categoryLabel: "Quality gate",
-    measured: "1.071x faster, 183/288 successes",
+    measured: "1.071x faster, 183/288 solved",
     whyFailed:
-      "Delaying the first branch split cut depth-2 rows in half and gave a clean 7% speedup, but PushT success fell by 5.2 points with a 95% CI lower bound of -11.11 pp, below our -7.5 pp floor.",
+      "A later branch split cut depth-2 rows in half and ran 7% faster. Task success dropped by 5.2 points with a lower bound of -11.11 pp, below our -7.5 pp limit.",
   },
   {
     id: "FP16 & TF32",
-    title: "Switching predictor math to FP16 or TF32",
+    title: "Run predictor math in FP16 or TF32",
     category: "quality",
     categoryLabel: "Quality gate",
     measured: "FP16: 65.5 ms (193 & 192/288); TF32: 93.9 ms (190/288)",
     whyFailed:
-      "FP16 failed the quality margin on both L4 launches, and TF32 dropped to 190/288. Mixed BF16 kept the wider exponent range and passed (200/288) while running faster than both.",
+      "FP16 failed the quality limit on both L4 GPUs, and TF32 fell to 190/288. Mixed BF16 kept a wider exponent range, solved 200/288, and ran faster.",
   },
   {
     id: "I03 / I05 / I06",
-    title: "Fused Triton FP32 MLP kernels and Triton autotune templates",
+    title: "Fused Triton MLP kernels and Triton autotune templates",
     category: "slower",
     categoryLabel: "Slower than cuBLAS",
     measured: "0.68x (all shapes), 0.84x (<=128 rows), 0.96x (autotune)",
     whyFailed:
-      "MLPs were 35 to 40% of a round, so fusing GEMM + GELU in Triton looked promising on paper. On strict FP32 without tensor cores, cuBLASLt and hand-tuned CUDA beat Triton on every row count.",
+      "MLP layers used 35% to 40% of each round. In strict FP32 without tensor cores, cuBLASLt and custom CUDA kernels beat Triton on every matrix size.",
   },
   {
     id: "I07 / I07b",
-    title: "One persistent CUDA mega-kernel for depths 0 to 2",
+    title: "One persistent CUDA kernel for depths 0 to 2",
     category: "slower",
     categoryLabel: "Slower than cuBLAS",
-    measured: "0.88x initial, 0.91x best of 12 tuned variants",
+    measured: "0.88x initial, 0.91x best of 12 tuned versions",
     whyFailed:
-      "Depths 0 to 2 are a chain of small kernels taking 33% of a round. Fusing them into a persistent kernel lost occupancy and register headroom, and our micro-benchmark (I58) later showed a grid barrier costs nearly as much as a kernel launch anyway.",
+      "Depths 0 to 2 used 33% of each round as a chain of small kernels. One fused kernel lowered occupancy, and test I58 showed a grid barrier costs nearly as much as a launch.",
   },
   {
     id: "I13 / I53",
-    title: "Overlapping action conditioning on a second CUDA stream",
+    title: "Run action conditioning on a second CUDA stream",
     category: "hardware",
-    categoryLabel: "L2 / power wall",
+    categoryLabel: "L2 / power limit",
     measured: "0.99x",
     whyFailed:
-      "Running the 120 us conditioning GEMM beside depth 0 did not hide latency because the NVIDIA L4 hits its 72 W power limit. Side-stream work stole clock headroom from depth 0.",
+      "The NVIDIA L4 hit its 72 W power limit during the round. Parallel work on a second stream reduced clock speed for depth 0 instead of hiding latency.",
   },
   {
     id: "T26",
-    title: "L2 discard hints to stop dead intermediates from writing back to DRAM",
+    title: "L2 discard hints for dead intermediate tensors",
     category: "hardware",
-    categoryLabel: "L2 / power wall",
+    categoryLabel: "L2 / power limit",
     measured: "0.95x to 0.99x",
     whyFailed:
-      "Nsight showed 56% of DRAM traffic in batched mode was writes, mostly dead intermediate tensors. Marking those buffers discard/evict-first added overhead without lowering measured DRAM writes.",
+      "Nsight showed that 56% of DRAM traffic in batched mode was writes. Discard hints added runtime overhead and did not lower measured DRAM writes.",
   },
   {
     id: "Batch 16",
-    title: "Claiming batch-16 throughput as a strict serving result",
+    title: "Use batch 16 as the strict serving result",
     category: "numerical",
     categoryLabel: "Numerical drift",
     measured: "1,173.2 ms vs. 14,728.2 ms (max action diff 0.04176)",
     whyFailed:
-      "Aggregate PushT success at batch 16 matched I45 (196/288), but roots 9 and 11 exceeded our 1e-5 per-root action tolerance on scene 12. We kept batch 8 as the strict serving claim, where all 8 roots stayed within 2.38e-6.",
+      "Batch 16 solved 196/288 episodes, but roots 9 and 11 exceeded our 1e-5 action tolerance on scene 12. We kept batch 8, where all 8 roots stayed within 2.38e-6.",
   },
   {
     id: "I60",
-    title: "Stacking two sub-0.5% micro-tweaks at the end of tuning",
+    title: "Combine two small gains under 0.5% at the end",
     category: "numerical",
-    categoryLabel: "False positive",
+    categoryLabel: "Noise",
     measured: "1.005x on dev L4, then 0.995x and 0.999x on two fresh L4s",
     whyFailed:
-      "What looked like a 0.5% win on the development box disappeared on clean machines. Fresh-instance confirmation caught the overfit before it entered the final config.",
+      "A 0.5% gain on the development machine did not repeat on two clean L4 machines. We rejected the change after the fresh-machine check.",
   },
 ];
 
