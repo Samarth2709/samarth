@@ -654,7 +654,7 @@ export function RejectedIdeasLog() {
 
       <div className="wm-log-list">
         {items.map((item) => (
-          <div key={item.id} className="wm-log-card">
+          <div key={item.id} className="wm-log-item">
             <div className="wm-log-top">
               <span className="wm-log-id">{item.id}</span>
               <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>

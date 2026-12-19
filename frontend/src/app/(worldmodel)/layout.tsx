@@ -11,7 +11,8 @@ const inter = Inter({
 
 const newsreader = Newsreader({
   subsets: ["latin"],
-  weight: ["500", "600"],
+  weight: ["400", "500", "600"],
+  style: ["normal", "italic"],
   variable: "--font-wm-serif",
   display: "swap",
 });
@@ -24,14 +25,14 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "TreeCEM: Faster world-model planning on one NVIDIA L4",
+  title: "TreeCEM: How We Cut World-Model Planning from 901 ms to 56 ms on One L4",
   description:
-    "How Team 25 reduced LeWorldModel planning time from 901 ms to 93 ms in FP32 and 56 ms in BF16 on one NVIDIA L4.",
+    "A step-by-step walkthrough of how we profiled LeWorldModel, replaced 300 flat rollouts with a search tree, wrote narrow FP32 CUDA kernels, and hit 15.6x in mixed BF16.",
   robots: { index: true, follow: true },
   openGraph: {
-    title: "TreeCEM: Faster world-model planning on one NVIDIA L4",
+    title: "TreeCEM: How We Cut World-Model Planning from 901 ms to 56 ms on One L4",
     description:
-      "Profiling, prefix-tree search, narrow CUDA kernels, L2 cache pinning, and precision checks for LeWorldModel on PushT.",
+      "Profiling, short attention, CUDA Graphs, shared-prefix search trees, custom FP32 kernels, L2 cache pinning, and selective BF16 for real-time PushT planning.",
     type: "article",
     url: "https://samarthkumbla.com/worldmodel",
   },
@@ -40,7 +41,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#fafaf8",
+  themeColor: "#ffffff",
 };
 
 export default function WorldModelLayout({
