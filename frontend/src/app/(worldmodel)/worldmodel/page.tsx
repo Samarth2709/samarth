@@ -128,14 +128,13 @@ export default function WorldModelArticlePage() {
 
           <figure className="wm-figure wm-wide">
             <div className="wm-media-frame">
-              <video
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
                 className="wm-video"
-                src="/worldmodel/treecem-pusht-demo.mp4"
-                controls
-                autoPlay
-                loop
-                muted
-                playsInline
+                src="/worldmodel/treecem-pusht-demo.gif"
+                alt="Animated PushT replay comparing compiled baseline at 901 ms per call on the left against TreeCEM at 93 ms per call on the right"
+                width={960}
+                height={510}
               />
             </div>
             <figcaption className="wm-figcaption">
