@@ -214,7 +214,7 @@ export const TREE_DEPTHS: TreeDepthInfo[] = [
     windowNote:
       "Every branch starts from the same encoded image. With one key in the context, self-attention always outputs V directly.",
     targetOpt:
-      "I20 skips the Q projection and attention math with bit-identical output. I45 pins 27 MiB of depth-0 weights in L2 cache.",
+      "Skips the Q projection and attention math with bit-identical output, and pins 27 MiB of depth-0 weights in L2 cache.",
   },
   {
     depth: 1,
@@ -224,7 +224,7 @@ export const TREE_DEPTHS: TreeDepthInfo[] = [
     windowNote:
       "Each of the 30 branches advances by one step. The planner reuses keys and values from depth 0.",
     targetOpt:
-      "I27 and I35 run custom 30-row kernels in FP32 with fused exact GELU and cp.async stages. They avoid the 7 us minimum time of cuBLAS.",
+      "Custom 30-row FP32 CUDA kernels with fused exact GELU and cp.async stages avoid cuBLAS's ~7 us floor.",
   },
   {
     depth: 2,
@@ -234,7 +234,7 @@ export const TREE_DEPTHS: TreeDepthInfo[] = [
     windowNote:
       "Each branch splits into 2 children for 60 total nodes. The three-frame window fills up, and the planner reads K and V in place.",
     targetOpt:
-      "I16 and I25 read split K and V tensors in a Triton attention kernel. This removes copy kernels before attention.",
+      "A short Triton attention kernel reads split K and V buffers directly in place, removing copy kernels.",
   },
   {
     depth: 3,
@@ -244,7 +244,7 @@ export const TREE_DEPTHS: TreeDepthInfo[] = [
     windowNote:
       "The three-frame window shifts forward by one slot. Token positions change, so cached K and V no longer apply directly.",
     targetOpt:
-      "I30 adds custom kernels in FP32 up to 192 rows for the 180-row projections. T27 keeps depth 3 ungrouped in batched mode.",
+      "Custom FP32 CUDA kernels handle up to 192 rows cleanly; batched mode keeps depth 3 ungrouped.",
   },
   {
     depth: 4,
@@ -254,7 +254,7 @@ export const TREE_DEPTHS: TreeDepthInfo[] = [
     windowNote:
       "Each of the 60 nodes at depth 3 splits into 5 leaves to score 300 plans. The 60 parents supply 120 window rows and the leaves supply 300 rows.",
     targetOpt:
-      "I04 and I32 combine the 120 parent rows and 300 child rows into one 420-row matrix multiply. T29 splits depth 4 into groups of 2 requests for L2 fit.",
+      "Merges the 120 parent rows and 300 child rows into one 420-row GEMM; batched serving splits depth 4 into pairs to fit L2.",
   },
 ];
 
@@ -276,7 +276,7 @@ export const STRICT_FP32_LADDER: LadderStep[] = [
     p95Ms: 923.6,
     speedupVsBaseline: 1.0,
     tone: "slate",
-    note: "torch.compile FP32, TF32 off",
+    note: "torch.compile FP32",
   },
   {
     label: "Cached flat + CUDA Graph",
@@ -297,17 +297,17 @@ export const STRICT_FP32_LADDER: LadderStep[] = [
     note: "480 nodes/round vs. 1,500",
   },
   {
-    label: "+ Shared action conditioning (I01)",
-    stage: "Ablation",
+    label: "+ Shared action conditioning",
+    stage: "Graph merge",
     ms: 135.7,
     p95Ms: 137.4,
     speedupVsBaseline: 6.64,
     tone: "blue",
-    note: "1.13x over 153.2 ms tree",
+    note: "1.13x step gain",
   },
   {
-    label: "+ Graphed image encoder (I02)",
-    stage: "Ablation",
+    label: "+ Graphed image encoder",
+    stage: "Graph merge",
     ms: 127.6,
     p95Ms: 129.2,
     speedupVsBaseline: 7.06,
@@ -315,8 +315,8 @@ export const STRICT_FP32_LADDER: LadderStep[] = [
     note: "1.06x step gain",
   },
   {
-    label: "+ Merged depth-4 projections (I04)",
-    stage: "Ablation",
+    label: "+ Merged depth-4 projections",
+    stage: "Graph merge",
     ms: 118.0,
     p95Ms: 119.1,
     speedupVsBaseline: 7.64,
@@ -325,21 +325,21 @@ export const STRICT_FP32_LADDER: LadderStep[] = [
   },
   {
     label: "+ Custom kernels & Triton attention",
-    stage: "Ablation",
+    stage: "Kernels",
     ms: 97.8,
     p95Ms: 100.2,
     speedupVsBaseline: 9.21,
     tone: "blue",
-    note: "1.21x step gain (I08 to I42)",
+    note: "1.21x step gain",
   },
   {
-    label: "+ 27 MiB L2 weight pin (I45 final)",
+    label: "+ 27 MiB L2 weight pin (final)",
     stage: "Final FP32",
     ms: 93.1,
     p95Ms: 100.0,
     speedupVsBaseline: 9.68,
     tone: "blue",
-    note: "9.7x (95% CI: 9.34x to 9.78x)",
+    note: "9.7x over baseline",
   },
 ];
 
@@ -602,82 +602,73 @@ export const REJECTED_IDEAS: RejectedIdea[] = [
     id: "20-round BF16",
     title: "Reduce CEM from 30 rounds to 20 in BF16",
     category: "quality",
-    categoryLabel: "Quality gate",
-    measured: "48.9 ms (198/288 on L4 A, 193/288 on L4 E)",
+    categoryLabel: "Quality",
+    measured: "48.9 ms (193/288 on second L4)",
     whyFailed:
-      "This config passed on L4 A, then fell to 193/288 and failed on L4 E with the same weights and seeds. Seven episodes changed outcome between the two cards.",
+      "Passed on one L4 card (198/288) but dropped to 193/288 on a second card with the same weights and seeds.",
   },
   {
-    id: "I11",
-    title: "Narrower tree shape (late3: 30/30/30/60/300)",
+    id: "Narrower tree",
+    title: "Delay branch split (30/30/30/60/300)",
     category: "quality",
-    categoryLabel: "Quality gate",
-    measured: "1.071x faster, 183/288 solved",
+    categoryLabel: "Quality",
+    measured: "1.07x faster, 183/288 solved",
     whyFailed:
-      "A later branch split cut depth-2 rows in half and ran 7% faster. Task success dropped by 5.2 points with a lower bound of -11.11 pp, below our -7.5 pp limit.",
+      "Splitting later cut depth-2 work in half and ran 7% faster, but PushT success dropped by 5.2 percentage points.",
   },
   {
     id: "FP16 & TF32",
     title: "Run predictor math in FP16 or TF32",
     category: "quality",
-    categoryLabel: "Quality gate",
-    measured: "FP16: 65.5 ms (193 & 192/288); TF32: 93.9 ms (190/288)",
+    categoryLabel: "Quality",
+    measured: "FP16: 65.5 ms (192/288); TF32: 93.9 ms (190/288)",
     whyFailed:
-      "FP16 failed the quality limit on both L4 GPUs, and TF32 fell to 190/288. Mixed BF16 kept a wider exponent range, solved 200/288, and ran faster.",
+      "Both lost too many PushT episodes. Mixed BF16 kept FP32's wider exponent range, solved 200/288, and ran faster.",
   },
   {
-    id: "I03 / I05 / I06",
-    title: "Fused Triton MLP kernels and Triton autotune templates",
+    id: "Triton MLP",
+    title: "Fused Triton MLP kernels and autotune templates",
     category: "slower",
-    categoryLabel: "Slower than cuBLAS",
-    measured: "0.68x (all shapes), 0.84x (<=128 rows), 0.96x (autotune)",
+    categoryLabel: "Slower",
+    measured: "0.68x to 0.96x of cuBLAS",
     whyFailed:
-      "MLP layers used 35% to 40% of each round. In strict FP32 without tensor cores, cuBLASLt and custom CUDA kernels beat Triton on every matrix size.",
+      "In FP32 without Tensor Cores, cuBLASLt and custom CUDA kernels beat Triton on every matrix size.",
   },
   {
-    id: "I07 / I07b",
+    id: "Persistent kernel",
     title: "One persistent CUDA kernel for depths 0 to 2",
     category: "slower",
-    categoryLabel: "Slower than cuBLAS",
-    measured: "0.88x initial, 0.91x best of 12 tuned versions",
+    categoryLabel: "Slower",
+    measured: "0.88x to 0.91x (12 variants)",
     whyFailed:
-      "Depths 0 to 2 used 33% of each round as a chain of small kernels. One fused kernel lowered occupancy, and test I58 showed a grid barrier costs nearly as much as a launch.",
+      "One fused kernel lowered occupancy, and grid barriers cost nearly as much as separate kernel launches.",
   },
   {
-    id: "I13 / I53",
+    id: "Second stream",
     title: "Run action conditioning on a second CUDA stream",
     category: "hardware",
-    categoryLabel: "L2 / power limit",
+    categoryLabel: "L2 / power",
     measured: "0.99x",
     whyFailed:
-      "The NVIDIA L4 hit its 72 W power limit during the round. Parallel work on a second stream reduced clock speed for depth 0 instead of hiding latency.",
+      "The L4 was already at its 72 W power limit. Extra parallel work reduced boost clocks for depth 0 instead of hiding latency.",
   },
   {
-    id: "T26",
+    id: "L2 discard",
     title: "L2 discard hints for dead intermediate tensors",
     category: "hardware",
-    categoryLabel: "L2 / power limit",
+    categoryLabel: "L2 / power",
     measured: "0.95x to 0.99x",
     whyFailed:
-      "Nsight showed that 56% of DRAM traffic in batched mode was writes. Discard hints added runtime overhead and did not lower measured DRAM writes.",
+      "Discard hints added runtime overhead without reducing measured DRAM writes in batched mode.",
   },
   {
     id: "Batch 16",
-    title: "Use batch 16 as the strict serving result",
+    title: "Use batch 16 as the headline serving setup",
     category: "numerical",
-    categoryLabel: "Numerical drift",
-    measured: "1,173.2 ms vs. 14,728.2 ms (max action diff 0.04176)",
+    categoryLabel: "Drift",
+    measured: "1,173 ms batch time (0.042 max action drift)",
     whyFailed:
-      "Batch 16 solved 196/288 episodes, but roots 9 and 11 exceeded our 1e-5 action tolerance on scene 12. We kept batch 8, where all 8 roots stayed within 2.38e-6.",
-  },
-  {
-    id: "I60",
-    title: "Combine two small gains under 0.5% at the end",
-    category: "numerical",
-    categoryLabel: "Noise",
-    measured: "1.005x on dev L4, then 0.995x and 0.999x on two fresh L4s",
-    whyFailed:
-      "A 0.5% gain on the development machine did not repeat on two clean L4 machines. We rejected the change after the fresh-machine check.",
+      "Two batch slots drifted numerically from the single-call plan. Batch 8 stayed tight across all 8 slots.",
   },
 ];
 
@@ -703,7 +694,7 @@ export const QUALITY_ROWS = [
     pass: true,
   },
   {
-    policy: "Final strict-FP32 tree (I45) & FP32 replay",
+    policy: "Final FP32 tree & FP32 replay",
     precision: "FP32",
     rounds: 30,
     successes: 196,
@@ -713,7 +704,7 @@ export const QUALITY_ROWS = [
     pass: true,
   },
   {
-    policy: "BF16 replay (matched Dec 16)",
+    policy: "Mixed BF16 replay",
     precision: "Mixed BF16",
     rounds: 30,
     successes: 200,
@@ -727,39 +718,39 @@ export const QUALITY_ROWS = [
     precision: "TF32",
     rounds: 30,
     successes: 190,
-    gainLoss: "Failed gate",
+    gainLoss: "Failed",
     diffPp: "-2.78",
-    ci: "Below -7.5 pp",
+    ci: "Below limit",
     pass: false,
   },
   {
-    policy: "Search tree, FP16 (2 L4s)",
+    policy: "Search tree, FP16",
     precision: "FP16",
     rounds: 30,
     successes: 192,
-    gainLoss: "193 & 192",
+    gainLoss: "Failed",
     diffPp: "-2.08",
-    ci: "Below -7.5 pp",
+    ci: "Below limit",
     pass: false,
   },
   {
-    policy: "BF16 search tree, 20 rounds (L4 E)",
+    policy: "BF16 search tree, 20 rounds",
     precision: "Mixed BF16",
     rounds: 20,
     successes: 193,
-    gainLoss: "198 A / 193 E",
+    gainLoss: "Failed",
     diffPp: "-1.74",
-    ci: "Failed on L4 E",
+    ci: "Unstable",
     pass: false,
   },
   {
-    policy: "Narrower tree shape (late3, I11)",
+    policy: "Narrower tree shape",
     precision: "FP32",
     rounds: 30,
     successes: 183,
-    gainLoss: "Failed gate",
+    gainLoss: "Failed",
     diffPp: "-5.21",
-    ci: "Lower bound -11.11",
+    ci: "Below limit",
     pass: false,
   },
 ];

@@ -1173,7 +1173,7 @@ export function ConditioningAndMergeDiagram() {
             fontWeight="600"
             fill="#1f1f1f"
           >
-            Step I01 · Shared action conditioning (153.2 → 135.7 ms)
+            Shared action conditioning (153.2 → 135.7 ms)
           </text>
           <g transform="translate(24, 38)" fontFamily="var(--font-wm-mono)" fontSize="11">
             <rect x="0" y="6" width="166" height="44" rx="5" fill="#fafafa" stroke="#d9d9d9" />
@@ -1214,7 +1214,7 @@ export function ConditioningAndMergeDiagram() {
 
             <rect x="514" y="6" width="214" height="44" rx="5" fill="#fafafa" stroke="#d9d9d9" />
             <text x="621" y="25" textAnchor="middle" fill="#1f1f1f" fontWeight="600">
-              Gather by flat index (I21)
+              Gather by flat index
             </text>
             <text x="621" y="41" textAnchor="middle" fill="#0f766e" fontSize="10">
               1.13x faster, same plans
@@ -1233,7 +1233,7 @@ export function ConditioningAndMergeDiagram() {
             fontWeight="600"
             fill="#1f1f1f"
           >
-            Steps I04, I28, I32 · Merged depth-4 path (127.6 → 118.0 ms)
+            Merged depth-4 path (127.6 → 118.0 ms)
           </text>
           <g transform="translate(24, 146)" fontFamily="var(--font-wm-mono)" fontSize="11">
             <rect x="0" y="0" width="194" height="28" rx="4" fill="#fafafa" stroke="#d9d9d9" />
@@ -1309,7 +1309,7 @@ export function L2PinningDiagram() {
             fontWeight="600"
             fill="#1f1f1f"
           >
-            Before I45: Depth 4 evicts L2 cache (~116 µs stall/round)
+            Before: Depth 4 evicts L2 cache (~116 µs stall/round)
           </text>
           <g transform="translate(24, 42)" fontFamily="var(--font-wm-mono)" fontSize="10.5">
             <rect x="0" y="8" width="320" height="58" rx="6" fill="#fafafa" stroke="#d9d9d9" />
@@ -1350,7 +1350,7 @@ export function L2PinningDiagram() {
             fontWeight="600"
             fill="#1f1f1f"
           >
-            After I45: 27 MiB persisting L2 window (93.1 ms)
+            After: 27 MiB persisting L2 window (93.1 ms)
           </text>
           <g transform="translate(408, 42)" fontFamily="var(--font-wm-mono)" fontSize="10.5">
             <rect x="0" y="8" width="344" height="58" rx="6" fill="#fafafa" stroke="#d9d9d9" />
@@ -1386,13 +1386,13 @@ export function L2PinningDiagram() {
               Depth-0 weights stay hot across all 30 rounds (-5% latency)
             </text>
             <text x="0" y="110" fill="#6b6b6b">
-              93.1 ms / call (batch 1 only; disabled at batch &gt; 1 in T24)
+              93.1 ms / call (enabled at batch 1 only)
             </text>
           </g>
         </svg>
       </div>
       <figcaption className="wm-figcaption">
-        Using CUDA persisting L2 access policy windows, we reserved 27 MiB of the L4&apos;s 48 MiB L2 cache for early-depth weights. Pinning 30 or 33 MiB gave no further gain, and pinning hurt batch 16 by 4%, so our serving planner turns it off above batch size 1.
+        Reserving 27 MiB of the L4&apos;s 48 MiB L2 cache keeps early-depth weights hot across all 30 rounds. Above batch size 1, our serving planner disables pinning so batched activations have room.
       </figcaption>
     </figure>
   );

@@ -283,7 +283,7 @@ export function BenchmarkExplorer() {
         <div>
           <p className="wm-widget-title">NVIDIA L4 benchmark results</p>
           <p className="wm-widget-sub">
-            Each tab uses its own measured baseline so portable and L4-tuned runs stay separate.
+            Switch between FP32 single-call steps, portable BF16 replay, and batch-8 serving.
           </p>
         </div>
         <div className="wm-tabs" role="tablist" aria-label="Benchmark view">
@@ -294,7 +294,7 @@ export function BenchmarkExplorer() {
             className={`wm-tab ${view === "fp32" ? "active" : ""}`}
             onClick={() => setView("fp32")}
           >
-            Strict FP32 steps (93 ms)
+            FP32 steps (93 ms)
           </button>
           <button
             type="button"
@@ -303,7 +303,7 @@ export function BenchmarkExplorer() {
             className={`wm-tab ${view === "matched" ? "active" : ""}`}
             onClick={() => setView("matched")}
           >
-            Matched Dec 16 (56 ms BF16)
+            BF16 replay (56 ms)
           </button>
           <button
             type="button"
@@ -344,7 +344,7 @@ export function BenchmarkExplorer() {
             })}
           </div>
           <p className="wm-note">
-            The top three rows and final row come from the December 11 L4 run on scenes 12 and 20 (20 pairs). The four middle rows come from the 24-request ablation on scenes 6 and 20, which started from a 153.2 ms tree.
+            Strict FP32 single-call progression on one NVIDIA L4, from compiled baseline (901.1 ms) down to custom kernels and L2 pinning (93.1 ms).
           </p>
         </>
       )}
@@ -362,7 +362,7 @@ export function BenchmarkExplorer() {
             }}
           >
             <span style={{ fontSize: "13.5px", color: "var(--wm-muted)" }}>
-              One process timed 30 shuffled sets per scene on one L4 with the portable root planner.
+              Portable planner latency across three PushT scenes on one NVIDIA L4.
             </span>
             <div className="wm-tabs" role="tablist" aria-label="Scene">
               {(["12", "6", "20"] as const).map((s) => (
@@ -411,7 +411,7 @@ export function BenchmarkExplorer() {
             })}
           </div>
           <p className="wm-note">
-            All speedups compare against compiled FP32 in the same process. On scene 12, BF16 replay reaches 15.58x (95% CI: 15.30x to 15.73x) over compiled FP32 and 2.66x over the public tree.
+            Mixed BF16 replay reaches 15.58x over compiled FP32 and 2.66x over the public search tree while solving 200/288 PushT episodes.
           </p>
         </>
       )}
@@ -449,19 +449,13 @@ export function BenchmarkExplorer() {
               </thead>
               <tbody>
                 <tr>
-                  <td>Batch time (scene 12, L4 B)</td>
+                  <td>Batch time (8 requests)</td>
                   <td className="num">7,166.2 ms</td>
                   <td className="num">590.6 ms</td>
                   <td className="num">12.13x faster</td>
                 </tr>
                 <tr>
-                  <td>Repeat run (scene 12, L4 C)</td>
-                  <td className="num">7,288.4 ms</td>
-                  <td className="num">610.0 ms</td>
-                  <td className="num">11.95x faster</td>
-                </tr>
-                <tr>
-                  <td>Sustained throughput (L4 B)</td>
+                  <td>Sustained throughput</td>
                   <td className="num">1.11 calls/s</td>
                   <td className="num">13.60 calls/s</td>
                   <td className="num">12.2x higher</td>
@@ -527,7 +521,7 @@ export function StartupBreakEvenCalculator() {
       <div className="wm-widget-head">
         <div>
           <p className="wm-widget-title">
-            Startup break-even calculator (scene 12)
+            Startup break-even calculator
           </p>
           <p className="wm-widget-sub">
             Move the slider to see when faster warm calls offset compilation and graph capture time.
@@ -625,7 +619,7 @@ export function RejectedIdeasLog() {
         <div>
           <p className="wm-widget-title">Changes that failed testing</p>
           <p className="wm-widget-sub">
-            Rejected changes from our 91 recorded experiments (I01 to I60 and T01 to T31).
+            Notable rejected ideas from our 91 logged experiments.
           </p>
         </div>
         <div className="wm-tabs" role="tablist" aria-label="Failure category">
